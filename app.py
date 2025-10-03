@@ -348,6 +348,97 @@ def main():
                             for entity in result['false_positives']:
                                 st.write(f"• {entity}")
                     
+                    # Error Analysis Section
+                    st.header("Error Analysis")
+                    
+                    # Aggregate all errors across articles
+                    from collections import Counter
+                    
+                    all_missed = []
+                    all_false_positives = []
+                    
+                    for result in results:
+                        all_missed.extend(result['missed_entities'])
+                        all_false_positives.extend(result['false_positives'])
+                    
+                    col1, col2 = st.columns(2)
+                    
+                    with col1:
+                        st.subheader("Most Commonly Missed Entities")
+                        if all_missed:
+                            missed_counter = Counter(all_missed)
+                            most_common_missed = missed_counter.most_common(10)
+                            
+                            missed_data = []
+                            for entity, count in most_common_missed:
+                                missed_data.append({
+                                    'Entity': entity,
+                                    'Missed Count': count,
+                                    'Percentage': f"{(count / len(results)) * 100:.1f}%"
+                                })
+                            
+                            missed_df = pd.DataFrame(missed_data)
+                            st.dataframe(missed_df, use_container_width=True)
+                            
+                            st.metric("Total Unique Missed Entities", len(set(all_missed)))
+                            st.metric("Total Missed Instances", len(all_missed))
+                        else:
+                            st.success("No missed entities!")
+                    
+                    with col2:
+                        st.subheader("Most Common False Positives")
+                        if all_false_positives:
+                            fp_counter = Counter(all_false_positives)
+                            most_common_fp = fp_counter.most_common(10)
+                            
+                            fp_data = []
+                            for entity, count in most_common_fp:
+                                fp_data.append({
+                                    'Entity': entity,
+                                    'FP Count': count,
+                                    'Percentage': f"{(count / len(results)) * 100:.1f}%"
+                                })
+                            
+                            fp_df = pd.DataFrame(fp_data)
+                            st.dataframe(fp_df, use_container_width=True)
+                            
+                            st.metric("Total Unique False Positives", len(set(all_false_positives)))
+                            st.metric("Total FP Instances", len(all_false_positives))
+                        else:
+                            st.success("No false positives!")
+                    
+                    # Error patterns
+                    st.subheader("Error Patterns")
+                    
+                    error_patterns = []
+                    for result in results:
+                        if len(result['missed_entities']) > 0 or len(result['false_positives']) > 0:
+                            error_patterns.append({
+                                'Article ID': result['article_id'],
+                                'Missed Count': len(result['missed_entities']),
+                                'FP Count': len(result['false_positives']),
+                                'Total Errors': len(result['missed_entities']) + len(result['false_positives']),
+                                'F1 Score': result['f1_score']
+                            })
+                    
+                    if error_patterns:
+                        error_df = pd.DataFrame(error_patterns)
+                        error_df = error_df.sort_values('Total Errors', ascending=False)
+                        
+                        st.write(f"**Articles with most errors (Top 10):**")
+                        st.dataframe(error_df.head(10), use_container_width=True)
+                        
+                        avg_missed = sum(r['Missed Count'] for r in error_patterns) / len(results)
+                        avg_fp = sum(r['FP Count'] for r in error_patterns) / len(results)
+                        
+                        col1, col2, col3 = st.columns(3)
+                        with col1:
+                            st.metric("Avg Missed per Article", f"{avg_missed:.2f}")
+                        with col2:
+                            st.metric("Avg False Positives per Article", f"{avg_fp:.2f}")
+                        with col3:
+                            st.metric("Articles with Errors", f"{len(error_patterns)}/{len(results)}")
+                    
                     # Export functionality
                     st.header("Export Results")
                     
