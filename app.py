@@ -63,9 +63,9 @@ def main():
                 
                 results = []
                 
-                for idx, row in df.iterrows():
-                    status_text.text(f"Processing article {idx + 1}/{len(df)}")
-                    progress_bar.progress((idx + 1) / len(df))
+                for article_idx, (_, row) in enumerate(df.iterrows(), start=1):
+                    status_text.text(f"Processing article {article_idx}/{len(df)}")
+                    progress_bar.progress(article_idx / len(df))
                     
                     try:
                         # Extract entities using LLM
@@ -74,20 +74,23 @@ def main():
                         
                         # Parse ground truth entities
                         try:
-                            if isinstance(row['entities'], str):
-                                ground_truth = json.loads(row['entities'])
+                            entities_value = row['entities']
+                            if isinstance(entities_value, str):
+                                ground_truth = json.loads(entities_value)
+                            elif entities_value is None or (hasattr(entities_value, '__iter__') and len(str(entities_value)) == 0):
+                                ground_truth = []
                             else:
-                                ground_truth = row['entities'] if pd.notna(row['entities']) else []
+                                ground_truth = entities_value if entities_value is not None else []
                         except json.JSONDecodeError:
-                            st.warning(f"Invalid JSON in ground truth for article {idx + 1}")
+                            st.warning(f"Invalid JSON in ground truth for article {article_idx}")
                             ground_truth = []
                         
                         # Compare entities
                         comparison_result = comparator.compare_entities(extracted_entities, ground_truth)
                         
                         results.append({
-                            'article_id': idx + 1,
-                            'title': row['title'][:100] + '...' if len(row['title']) > 100 else row['title'],
+                            'article_id': article_idx,
+                            'title': row['title'][:100] + '...' if len(str(row['title'])) > 100 else str(row['title']),
                             'extracted_entities': extracted_entities,
                             'ground_truth_entities': ground_truth,
                             'matched_entities': comparison_result['matched'],
@@ -99,10 +102,10 @@ def main():
                         })
                         
                     except Exception as e:
-                        st.error(f"Error processing article {idx + 1}: {str(e)}")
+                        st.error(f"Error processing article {article_idx}: {str(e)}")
                         results.append({
-                            'article_id': idx + 1,
-                            'title': row['title'][:100] + '...' if len(row['title']) > 100 else row['title'],
+                            'article_id': article_idx,
+                            'title': row['title'][:100] + '...' if len(str(row['title'])) > 100 else str(row['title']),
                             'extracted_entities': [],
                             'ground_truth_entities': [],
                             'matched_entities': [],

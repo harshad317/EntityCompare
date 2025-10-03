@@ -6,7 +6,7 @@ class MetricsCalculator:
         """Initialize the metrics calculator"""
         pass
     
-    def calculate_overall_metrics(self, results: List[Dict[Any, Any]]) -> Dict[str, float]:
+    def calculate_overall_metrics(self, results: List[Dict[Any, Any]]) -> Dict[str, Any]:
         """
         Calculate overall performance metrics across all articles
         

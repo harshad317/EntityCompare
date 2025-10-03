@@ -68,6 +68,9 @@ Only return the JSON array, no additional text or explanation."""
             # Parse the JSON response
             response_content = response.choices[0].message.content
             
+            if not response_content:
+                return []
+            
             try:
                 # Try to parse as direct JSON array
                 entities = json.loads(response_content)
