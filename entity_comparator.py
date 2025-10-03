@@ -1,16 +1,31 @@
 import json
 from difflib import SequenceMatcher
 import re
+import numpy as np
+from typing import Optional
+import os
 
 class EntityComparator:
-    def __init__(self, similarity_threshold=0.8):
+    def __init__(self, similarity_threshold=0.8, matching_mode='fuzzy', api_key=None):
         """
         Initialize the entity comparator
         
         Args:
-            similarity_threshold (float): Threshold for fuzzy matching (0.0 to 1.0)
+            similarity_threshold (float): Threshold for matching (0.0 to 1.0)
+            matching_mode (str): Matching strategy - 'exact', 'fuzzy', or 'semantic'
+            api_key (str, optional): OpenAI API key for semantic matching
         """
         self.similarity_threshold = similarity_threshold
+        self.matching_mode = matching_mode
+        self.api_key = api_key or os.getenv("OPENAI_API_KEY")
+        self._embeddings_cache = {}
+        
+        # Initialize OpenAI client for semantic matching
+        if self.matching_mode == 'semantic' and self.api_key:
+            from openai import OpenAI
+            self.openai_client = OpenAI(api_key=self.api_key)
+        else:
+            self.openai_client = None
     
     def normalize_entity(self, entity):
         """
@@ -36,9 +51,58 @@ class EntityComparator:
         
         return normalized
     
+    def get_embedding(self, text):
+        """
+        Get embedding for text using OpenAI (with caching)
+        
+        Args:
+            text (str): Text to embed
+            
+        Returns:
+            numpy.ndarray: Embedding vector
+        """
+        if text in self._embeddings_cache:
+            return self._embeddings_cache[text]
+        
+        if not self.openai_client:
+            raise ValueError("OpenAI client not initialized for semantic matching")
+        
+        try:
+            response = self.openai_client.embeddings.create(
+                model="text-embedding-3-small",
+                input=text
+            )
+            embedding = np.array(response.data[0].embedding)
+            self._embeddings_cache[text] = embedding
+            return embedding
+        except Exception as e:
+            print(f"Error getting embedding: {e}")
+            return np.zeros(1536)
+    
+    def cosine_similarity(self, vec1, vec2):
+        """
+        Calculate cosine similarity between two vectors
+        
+        Args:
+            vec1 (numpy.ndarray): First vector
+            vec2 (numpy.ndarray): Second vector
+            
+        Returns:
+            float: Cosine similarity (0.0 to 1.0)
+        """
+        dot_product = np.dot(vec1, vec2)
+        norm1 = np.linalg.norm(vec1)
+        norm2 = np.linalg.norm(vec2)
+        
+        if norm1 == 0 or norm2 == 0:
+            return 0.0
+        
+        similarity = dot_product / (norm1 * norm2)
+        return max(0.0, min(1.0, similarity))
+    
     def calculate_similarity(self, entity1, entity2):
         """
-        Calculate similarity between two entities
+        Calculate similarity between two entities based on matching mode
         
         Args:
             entity1 (str): First entity
@@ -50,17 +114,38 @@ class EntityComparator:
         norm1 = self.normalize_entity(entity1)
         norm2 = self.normalize_entity(entity2)
         
+        # Exact match
         if norm1 == norm2:
             return 1.0
         
-        # Use SequenceMatcher for fuzzy matching
-        similarity = SequenceMatcher(None, norm1, norm2).ratio()
+        if self.matching_mode == 'exact':
+            # Exact mode: only exact matches count
+            return 0.0
         
-        # Also check if one entity is contained in another (partial match)
-        if norm1 in norm2 or norm2 in norm1:
-            similarity = max(similarity, 0.7)  # Give partial matches a decent score
+        elif self.matching_mode == 'fuzzy':
+            # Fuzzy mode: use string similarity
+            similarity = SequenceMatcher(None, norm1, norm2).ratio()
+            
+            # Also check if one entity is contained in another (partial match)
+            if norm1 in norm2 or norm2 in norm1:
+                similarity = max(similarity, 0.7)
+            
+            return similarity
         
-        return similarity
+        elif self.matching_mode == 'semantic':
+            # Semantic mode: use embeddings
+            try:
+                emb1 = self.get_embedding(norm1)
+                emb2 = self.get_embedding(norm2)
+                return self.cosine_similarity(emb1, emb2)
+            except Exception as e:
+                print(f"Error in semantic similarity, falling back to fuzzy: {e}")
+                # Fallback to fuzzy if semantic fails
+                return SequenceMatcher(None, norm1, norm2).ratio()
+        
+        else:
+            # Default to fuzzy
+            return SequenceMatcher(None, norm1, norm2).ratio()
     
     def find_best_match(self, target_entity, candidate_entities):
         """

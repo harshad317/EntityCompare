@@ -20,6 +20,33 @@ def main():
         help="Enter your OpenAI API key or set OPENAI_API_KEY environment variable"
     )
     
+    st.sidebar.subheader("Entity Matching Settings")
+    
+    # Matching mode selection
+    matching_mode = st.sidebar.selectbox(
+        "Matching Mode",
+        options=['fuzzy', 'exact', 'semantic'],
+        index=0,
+        help="Exact: Only exact matches count | Fuzzy: String similarity matching | Semantic: AI-based meaning similarity"
+    )
+    
+    # Similarity threshold
+    similarity_threshold = st.sidebar.slider(
+        "Similarity Threshold",
+        min_value=0.0,
+        max_value=1.0,
+        value=0.8,
+        step=0.05,
+        help="Minimum similarity score to consider entities as matching (higher = stricter)"
+    )
+    
+    if matching_mode == 'semantic':
+        st.sidebar.info("💡 Semantic matching uses AI embeddings to understand meaning, allowing matches between synonyms and related concepts.")
+    elif matching_mode == 'fuzzy':
+        st.sidebar.info("💡 Fuzzy matching uses string similarity to handle typos and variations.")
+    elif matching_mode == 'exact':
+        st.sidebar.info("💡 Exact matching requires perfect string matches (case-insensitive).")
+    
     # File upload
     uploaded_file = st.file_uploader(
         "Upload Excel file", 
@@ -54,7 +81,11 @@ def main():
                 
                 # Initialize components
                 extractor = EntityExtractor(api_key)
-                comparator = EntityComparator()
+                comparator = EntityComparator(
+                    similarity_threshold=similarity_threshold,
+                    matching_mode=matching_mode,
+                    api_key=api_key
+                )
                 calculator = MetricsCalculator()
                 
                 # Progress tracking
