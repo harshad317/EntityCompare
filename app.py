@@ -20,6 +20,25 @@ def main():
         help="Enter your OpenAI API key or set OPENAI_API_KEY environment variable"
     )
     
+    st.sidebar.subheader("Model Selection")
+    
+    # LLM model selection
+    llm_model = st.sidebar.selectbox(
+        "LLM Model for Extraction",
+        options=['gpt-5', 'gpt-4', 'claude-sonnet-4-20250514'],
+        index=0,
+        help="Choose which AI model to use for entity extraction"
+    )
+    
+    # Anthropic API Key (conditionally shown)
+    anthropic_api_key = None
+    if llm_model.startswith('claude'):
+        anthropic_api_key = st.sidebar.text_input(
+            "Anthropic API Key",
+            type="password",
+            help="Required for Claude models. Get it from https://console.anthropic.com/"
+        )
+    
     st.sidebar.subheader("Entity Matching Settings")
     
     # Matching mode selection
@@ -75,12 +94,20 @@ def main():
             
             # Process data button
             if st.button("Start Entity Extraction and Evaluation"):
-                if not api_key:
+                # Validate API keys based on selected model
+                if llm_model.startswith('gpt') and not api_key:
                     st.error("Please provide an OpenAI API key")
+                    return
+                elif llm_model.startswith('claude') and not anthropic_api_key:
+                    st.error("Please provide an Anthropic API key for Claude models")
                     return
                 
                 # Initialize components
-                extractor = EntityExtractor(api_key)
+                extractor = EntityExtractor(
+                    api_key=api_key,
+                    model=llm_model,
+                    anthropic_api_key=anthropic_api_key
+                )
                 comparator = EntityComparator(
                     similarity_threshold=similarity_threshold,
                     matching_mode=matching_mode,
