@@ -22,17 +22,36 @@ def main():
     
     st.sidebar.subheader("Model Selection")
     
-    # LLM model selection
-    llm_model = st.sidebar.selectbox(
-        "LLM Model for Extraction",
-        options=['gpt-5', 'gpt-4', 'claude-sonnet-4-20250514'],
-        index=0,
-        help="Choose which AI model to use for entity extraction"
+    # Comparison mode toggle
+    comparison_mode = st.sidebar.checkbox(
+        "Model Comparison Mode",
+        value=False,
+        help="Compare multiple models side-by-side"
     )
+    
+    if comparison_mode:
+        # Multiple model selection
+        selected_models = st.sidebar.multiselect(
+            "Select Models to Compare",
+            options=['gpt-5', 'gpt-4', 'claude-sonnet-4-20250514'],
+            default=['gpt-5', 'gpt-4'],
+            help="Choose 2-3 models to compare"
+        )
+        llm_model = None
+    else:
+        # Single model selection
+        llm_model = st.sidebar.selectbox(
+            "LLM Model for Extraction",
+            options=['gpt-5', 'gpt-4', 'claude-sonnet-4-20250514'],
+            index=0,
+            help="Choose which AI model to use for entity extraction"
+        )
+        selected_models = [llm_model]
     
     # Anthropic API Key (conditionally shown)
     anthropic_api_key = None
-    if llm_model.startswith('claude'):
+    needs_anthropic = any(m.startswith('claude') for m in selected_models)
+    if needs_anthropic:
         anthropic_api_key = st.sidebar.text_input(
             "Anthropic API Key",
             type="password",
@@ -94,20 +113,20 @@ def main():
             
             # Process data button
             if st.button("Start Entity Extraction and Evaluation"):
-                # Validate API keys based on selected model
-                if llm_model.startswith('gpt') and not api_key:
+                # Validate API keys based on selected models
+                needs_openai = any(m.startswith('gpt') for m in selected_models)
+                if needs_openai and not api_key:
                     st.error("Please provide an OpenAI API key")
                     return
-                elif llm_model.startswith('claude') and not anthropic_api_key:
+                if needs_anthropic and not anthropic_api_key:
                     st.error("Please provide an Anthropic API key for Claude models")
                     return
                 
-                # Initialize components
-                extractor = EntityExtractor(
-                    api_key=api_key,
-                    model=llm_model,
-                    anthropic_api_key=anthropic_api_key
-                )
+                if comparison_mode and len(selected_models) < 2:
+                    st.error("Please select at least 2 models for comparison")
+                    return
+                
+                # Initialize comparator and calculator
                 comparator = EntityComparator(
                     similarity_threshold=similarity_threshold,
                     matching_mode=matching_mode,
@@ -119,83 +138,154 @@ def main():
                 progress_bar = st.progress(0)
                 status_text = st.empty()
                 
-                results = []
+                # Store results per model
+                model_results = {model: [] for model in selected_models}
+                
+                total_steps = len(df) * len(selected_models)
+                current_step = 0
                 
                 for article_idx, (_, row) in enumerate(df.iterrows(), start=1):
-                    status_text.text(f"Processing article {article_idx}/{len(df)}")
-                    progress_bar.progress(article_idx / len(df))
-                    
+                    # Parse ground truth entities once
                     try:
-                        # Extract entities using LLM
-                        text_input = f"Title: {row['title']}\n\nAbstract: {row['abstract']}"
-                        extracted_entities = extractor.extract_entities(text_input)
-                        
-                        # Parse ground truth entities
-                        try:
-                            entities_value = row['entities']
-                            if isinstance(entities_value, str):
-                                ground_truth = json.loads(entities_value)
-                            elif entities_value is None or (hasattr(entities_value, '__iter__') and len(str(entities_value)) == 0):
-                                ground_truth = []
-                            else:
-                                ground_truth = entities_value if entities_value is not None else []
-                        except json.JSONDecodeError:
-                            st.warning(f"Invalid JSON in ground truth for article {article_idx}")
+                        entities_value = row['entities']
+                        if isinstance(entities_value, str):
+                            ground_truth = json.loads(entities_value)
+                        elif entities_value is None or (hasattr(entities_value, '__iter__') and len(str(entities_value)) == 0):
                             ground_truth = []
+                        else:
+                            ground_truth = entities_value if entities_value is not None else []
+                    except json.JSONDecodeError:
+                        st.warning(f"Invalid JSON in ground truth for article {article_idx}")
+                        ground_truth = []
+                    
+                    text_input = f"Title: {row['title']}\n\nAbstract: {row['abstract']}"
+                    article_title = row['title'][:100] + '...' if len(str(row['title'])) > 100 else str(row['title'])
+                    
+                    # Extract entities using each selected model
+                    for model in selected_models:
+                        current_step += 1
+                        status_text.text(f"Processing article {article_idx}/{len(df)} with {model} ({current_step}/{total_steps})")
+                        progress_bar.progress(current_step / total_steps)
                         
-                        # Compare entities
-                        comparison_result = comparator.compare_entities(extracted_entities, ground_truth)
-                        
-                        results.append({
-                            'article_id': article_idx,
-                            'title': row['title'][:100] + '...' if len(str(row['title'])) > 100 else str(row['title']),
-                            'extracted_entities': extracted_entities,
-                            'ground_truth_entities': ground_truth,
-                            'matched_entities': comparison_result['matched'],
-                            'missed_entities': comparison_result['missed'],
-                            'false_positives': comparison_result['false_positives'],
-                            'precision': comparison_result['precision'],
-                            'recall': comparison_result['recall'],
-                            'f1_score': comparison_result['f1_score']
-                        })
-                        
-                    except Exception as e:
-                        st.error(f"Error processing article {article_idx}: {str(e)}")
-                        results.append({
-                            'article_id': article_idx,
-                            'title': row['title'][:100] + '...' if len(str(row['title'])) > 100 else str(row['title']),
-                            'extracted_entities': [],
-                            'ground_truth_entities': [],
-                            'matched_entities': [],
-                            'missed_entities': [],
-                            'false_positives': [],
-                            'precision': 0.0,
-                            'recall': 0.0,
-                            'f1_score': 0.0
-                        })
+                        try:
+                            # Initialize extractor for this model
+                            extractor = EntityExtractor(
+                                api_key=api_key,
+                                model=model,
+                                anthropic_api_key=anthropic_api_key
+                            )
+                            
+                            # Extract entities
+                            extracted_entities = extractor.extract_entities(text_input)
+                            
+                            # Compare entities
+                            comparison_result = comparator.compare_entities(extracted_entities, ground_truth)
+                            
+                            model_results[model].append({
+                                'article_id': article_idx,
+                                'title': article_title,
+                                'extracted_entities': extracted_entities,
+                                'ground_truth_entities': ground_truth,
+                                'matched_entities': comparison_result['matched'],
+                                'missed_entities': comparison_result['missed'],
+                                'false_positives': comparison_result['false_positives'],
+                                'precision': comparison_result['precision'],
+                                'recall': comparison_result['recall'],
+                                'f1_score': comparison_result['f1_score']
+                            })
+                            
+                        except Exception as e:
+                            st.error(f"Error processing article {article_idx} with {model}: {str(e)}")
+                            model_results[model].append({
+                                'article_id': article_idx,
+                                'title': article_title,
+                                'extracted_entities': [],
+                                'ground_truth_entities': ground_truth,
+                                'matched_entities': [],
+                                'missed_entities': [],
+                                'false_positives': [],
+                                'precision': 0.0,
+                                'recall': 0.0,
+                                'f1_score': 0.0
+                            })
                 
                 progress_bar.empty()
                 status_text.empty()
                 
-                if results:
-                    # Calculate overall metrics
-                    overall_metrics = calculator.calculate_overall_metrics(results)
+                if comparison_mode:
+                    # Display model comparison
+                    st.header("Model Comparison Results")
                     
-                    # Display overall metrics
-                    st.header("Overall Performance Metrics")
-                    col1, col2, col3, col4 = st.columns(4)
+                    # Calculate metrics for each model
+                    model_metrics = {}
+                    for model, results in model_results.items():
+                        if results:
+                            model_metrics[model] = calculator.calculate_overall_metrics(results)
                     
-                    with col1:
-                        st.metric("Accuracy", f"{overall_metrics['accuracy']:.3f}")
-                    with col2:
-                        st.metric("Precision", f"{overall_metrics['precision']:.3f}")
-                    with col3:
-                        st.metric("Recall", f"{overall_metrics['recall']:.3f}")
-                    with col4:
-                        st.metric("F1 Score", f"{overall_metrics['f1_score']:.3f}")
+                    # Display comparison table
+                    if model_metrics:
+                        st.subheader("Overall Performance Comparison")
+                        
+                        comparison_data = []
+                        for model, metrics in model_metrics.items():
+                            comparison_data.append({
+                                'Model': model,
+                                'Accuracy': f"{metrics['accuracy']:.3f}",
+                                'Precision': f"{metrics['precision']:.3f}",
+                                'Recall': f"{metrics['recall']:.3f}",
+                                'F1 Score': f"{metrics['f1_score']:.3f}",
+                                'Total Articles': metrics['total_articles']
+                            })
+                        
+                        comparison_df = pd.DataFrame(comparison_data)
+                        st.dataframe(comparison_df, use_container_width=True)
+                        
+                        # Detailed per-article comparison
+                        st.subheader("Per-Article Comparison")
+                        
+                        for article_idx in range(1, len(df) + 1):
+                            with st.expander(f"Article {article_idx}: Comparison"):
+                                cols = st.columns(len(selected_models))
+                                
+                                for idx, model in enumerate(selected_models):
+                                    if model_results[model] and len(model_results[model]) >= article_idx:
+                                        result = model_results[model][article_idx - 1]
+                                        
+                                        with cols[idx]:
+                                            st.markdown(f"**{model}**")
+                                            st.metric("Precision", f"{result['precision']:.3f}")
+                                            st.metric("Recall", f"{result['recall']:.3f}")
+                                            st.metric("F1", f"{result['f1_score']:.3f}")
+                                            
+                                            if result['extracted_entities']:
+                                                st.write(f"Extracted ({len(result['extracted_entities'])}):")
+                                                for ent in result['extracted_entities'][:5]:
+                                                    st.write(f"• {ent}")
+                                                if len(result['extracted_entities']) > 5:
+                                                    st.write(f"... and {len(result['extracted_entities']) - 5} more")
+                else:
+                    # Single model results display
+                    results = model_results[selected_models[0]]
                     
-                    # Display detailed results
-                    st.header("Detailed Results")
+                    if results:
+                        # Calculate overall metrics
+                        overall_metrics = calculator.calculate_overall_metrics(results)
+                        
+                        # Display overall metrics
+                        st.header("Overall Performance Metrics")
+                        col1, col2, col3, col4 = st.columns(4)
+                        
+                        with col1:
+                            st.metric("Accuracy", f"{overall_metrics['accuracy']:.3f}")
+                        with col2:
+                            st.metric("Precision", f"{overall_metrics['precision']:.3f}")
+                        with col3:
+                            st.metric("Recall", f"{overall_metrics['recall']:.3f}")
+                        with col4:
+                            st.metric("F1 Score", f"{overall_metrics['f1_score']:.3f}")
+                        
+                        # Display detailed results
+                        st.header("Detailed Results")
                     
                     # Create results dataframe for display
                     results_df = pd.DataFrame([{
