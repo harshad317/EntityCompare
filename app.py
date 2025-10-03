@@ -2,6 +2,9 @@ import streamlit as st
 import pandas as pd
 import json
 import io
+import matplotlib.pyplot as plt
+import seaborn as sns
+import numpy as np
 from entity_extractor import EntityExtractor
 from entity_comparator import EntityComparator
 from metrics_calculator import MetricsCalculator
@@ -438,6 +441,89 @@ def main():
                             st.metric("Avg False Positives per Article", f"{avg_fp:.2f}")
                         with col3:
                             st.metric("Articles with Errors", f"{len(error_patterns)}/{len(results)}")
+                    
+                    # Confusion Matrix Visualization
+                    st.subheader("Performance Visualization")
+                    
+                    # Create confusion matrix-style data
+                    total_true_positives = sum(len(r['matched_entities']) for r in results)
+                    total_false_positives = sum(len(r['false_positives']) for r in results)
+                    total_false_negatives = sum(len(r['missed_entities']) for r in results)
+                    total_ground_truth = sum(len(r['ground_truth_entities']) for r in results)
+                    
+                    # Create visualization
+                    fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+                    
+                    # Confusion matrix heatmap (adapted for entity extraction)
+                    # Use nan for undefined TN cell
+                    confusion_data = np.array([
+                        [float(total_true_positives), float(total_false_positives)],
+                        [float(total_false_negatives), np.nan]
+                    ], dtype=float)
+                    
+                    # Create custom annotations
+                    annot_labels = np.array([
+                        [f'{total_true_positives}\n(TP)', f'{total_false_positives}\n(FP)'],
+                        [f'{total_false_negatives}\n(FN)', 'N/A\n(TN)']
+                    ])
+                    
+                    sns.heatmap(confusion_data, annot=annot_labels, fmt='', cmap='Blues', 
+                               xticklabels=['Entity in\nGround Truth', 'Only in\nPrediction'],
+                               yticklabels=['Model\nExtracted', 'Model\nMissed'],
+                               cbar_kws={'label': 'Entity Count'},
+                               ax=axes[0])
+                    axes[0].set_title('Entity Extraction Confusion Matrix\n(TP: True Positive, FP: False Positive, FN: False Negative)')
+                    axes[0].set_xlabel('Ground Truth Status')
+                    axes[0].set_ylabel('Model Output')
+                    
+                    # Performance breakdown pie chart
+                    performance_data = {
+                        'True Positives': total_true_positives,
+                        'False Positives': total_false_positives,
+                        'False Negatives': total_false_negatives
+                    }
+                    
+                    colors = ['#2ecc71', '#e74c3c', '#f39c12']
+                    axes[1].pie(performance_data.values(), labels=performance_data.keys(), 
+                               autopct='%1.1f%%', colors=colors, startangle=90)
+                    axes[1].set_title('Error Distribution')
+                    
+                    plt.tight_layout()
+                    st.pyplot(fig)
+                    plt.close()
+                    
+                    st.caption("ℹ️ Note: True Negatives (TN) are not applicable in entity extraction because there is no fixed set of 'all possible entities' that could be correctly excluded. The matrix shows only relevant entity-level predictions.")
+                    
+                    # Per-article performance heatmap
+                    st.subheader("Per-Article Performance Heatmap")
+                    
+                    if len(results) <= 50:  # Only show heatmap for reasonable number of articles
+                        article_metrics = []
+                        article_labels = []
+                        
+                        for result in results:
+                            article_metrics.append([
+                                len(result['matched_entities']),
+                                len(result['false_positives']),
+                                len(result['missed_entities'])
+                            ])
+                            article_labels.append(f"Art {result['article_id']}")
+                        
+                        fig, ax = plt.subplots(figsize=(12, max(6, len(results) * 0.3)))
+                        sns.heatmap(article_metrics, annot=True, fmt='d', cmap='RdYlGn',
+                                   yticklabels=article_labels,
+                                   xticklabels=['Matched', 'False Positive', 'Missed'],
+                                   cbar_kws={'label': 'Count'},
+                                   ax=ax)
+                        ax.set_title('Entity Counts by Article')
+                        ax.set_xlabel('Entity Category')
+                        ax.set_ylabel('Article')
+                        
+                        plt.tight_layout()
+                        st.pyplot(fig)
+                        plt.close()
+                    else:
+                        st.info(f"Heatmap not shown for {len(results)} articles (max 50). Use the detailed results table above.")
                     
                     # Export functionality
                     st.header("Export Results")
